@@ -22,6 +22,15 @@ MIN_KEY_LENGTH = 32
 # pattern would also accept a key that ends in a newline.
 _KEY_RE = re.compile(r"[\x21-\x7e]+")
 
+# Appended to the missing and short key errors, so that a refused start says
+# how to get going. It changes no rule: HTTP still needs the key.
+KEY_HINT = (
+    "create a key file as in README.md, Usage step 1 "
+    '(python -c "import secrets; print(secrets.token_urlsafe(32))"), then start the server '
+    "with scripts/Start-SessionServer.ps1 -KeyFile <file>; for an MCP client on the same "
+    "machine, --transport stdio opens no listener and needs no key"
+)
+
 # The only winremote-mcp release whose internals this extension was checked
 # against. extension.compatibility_problems() also compares file hashes.
 SUPPORTED_UPSTREAM = "0.4.24"
@@ -90,9 +99,9 @@ def check_argv(argv: list[str]) -> list[str]:
 def check_auth_key(key: str | None) -> str | None:
     """Return an error string if key is missing or weak, else None."""
     if not key:
-        return f"{AUTH_KEY_ENV} is not set; HTTP transport requires an API key"
+        return f"{AUTH_KEY_ENV} is not set; HTTP transport requires an API key; {KEY_HINT}"
     if len(key) < MIN_KEY_LENGTH:
-        return f"{AUTH_KEY_ENV} must be at least {MIN_KEY_LENGTH} characters"
+        return f"{AUTH_KEY_ENV} must be at least {MIN_KEY_LENGTH} characters; {KEY_HINT}"
     if not _KEY_RE.fullmatch(key):
         return f"{AUTH_KEY_ENV} must contain printable ASCII only, without spaces or line breaks"
     return None
@@ -190,7 +199,7 @@ def evaluate_http(facts: HttpFacts, env: dict[str, str]) -> HttpDecision:
     if facts.has_oauth:
         decision.errors.append("upstream OAuth mode is refused by this extension")
     if not facts.api_key:
-        decision.errors.append(f"HTTP transport requires an API key in {AUTH_KEY_ENV}")
+        decision.errors.append(f"HTTP transport requires an API key in {AUTH_KEY_ENV}; {KEY_HINT}")
     else:
         key_error = check_auth_key(env_key)
         if key_error:

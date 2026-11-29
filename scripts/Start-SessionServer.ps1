@@ -9,13 +9,15 @@
   integrity level. The script does not elevate, does not create scheduled tasks
   or services, and does not change firewall, logon or registry settings.
 
-  The API key comes from the WINREMOTE_AUTH_KEY environment variable, or from
-  -KeyFile. It reaches the server only through the process environment, never
-  on its command line.
+  The API key is required. It comes from -KeyFile, else from the
+  WINREMOTE_AUTH_KEY environment variable, else from the default key file
+  %USERPROFILE%\.winremote\key.txt when that file exists. It reaches the server
+  only through the process environment, never on its command line.
 
 .PARAMETER Python
   python.exe of the virtual environment where winremote-mcp and this extension
-  are installed.
+  are installed. Default: .venv\Scripts\python.exe in the repository folder
+  above this script, as created in README.md, Install.
 
 .PARAMETER BindHost
   Address to listen on. Default 127.0.0.1. Any other address also needs
@@ -26,7 +28,10 @@
 
 .PARAMETER KeyFile
   Text file that holds the API key. The script warns when Everyone,
-  Authenticated Users or BUILTIN\Users can read it.
+  Authenticated Users or BUILTIN\Users can read it. Without -KeyFile and
+  without WINREMOTE_AUTH_KEY, the script reads %USERPROFILE%\.winremote\key.txt
+  (README.md, Usage step 1), with the same check; if that file does not exist
+  either, it refuses to start.
 
 .PARAMETER ResultDir
   Directory that ReadResultFile may read from (sets WINREMOTE_EXT_RESULT_DIR).
@@ -45,10 +50,16 @@
 
   -KeyFile reads the key, removes leading and trailing white space (a final
   line break included) and passes it to the server through its environment.
+
+.EXAMPLE
+  .\scripts\Start-SessionServer.ps1 -Background
+
+  The same with the defaults: the repository's .venv and
+  %USERPROFILE%\.winremote\key.txt. The server starts hidden.
 #>
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)] [string]$Python,
+    [string]$Python,
     [string]$BindHost = '127.0.0.1',
     [ValidateRange(1, 65535)] [int]$Port = 8090,
     [string]$KeyFile,
@@ -78,7 +89,14 @@ function Test-BroadReadAccess([string]$Path) {
     return $false
 }
 
-if (-not (Test-Path -LiteralPath $Python -PathType Leaf)) { throw "python.exe not found: $Python" }
+if (-not $Python) {
+    # The virtual environment from README.md, Install: <repository>\.venv.
+    $Python = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\.venv\Scripts\python.exe'))
+    if (-not (Test-Path -LiteralPath $Python -PathType Leaf)) {
+        throw "python.exe not found: $Python. Create the virtual environment as in README.md, Install, or pass -Python."
+    }
+}
+elseif (-not (Test-Path -LiteralPath $Python -PathType Leaf)) { throw "python.exe not found: $Python" }
 
 $session = (Get-Process -Id $PID).SessionId
 if ($session -eq 0) {
@@ -93,13 +111,21 @@ $saved = @{
 }
 $exitCode = 0
 try {
+    if (-not $KeyFile -and -not $env:WINREMOTE_AUTH_KEY -and $env:USERPROFILE) {
+        # The key file from README.md, Usage step 1, if it exists. The key stays required.
+        $defaultKeyFile = Join-Path $env:USERPROFILE '.winremote\key.txt'
+        if (Test-Path -LiteralPath $defaultKeyFile -PathType Leaf) { $KeyFile = $defaultKeyFile }
+    }
     if ($KeyFile) {
+        Write-Verbose "Key file: $KeyFile"
         if (Test-BroadReadAccess $KeyFile) {
             Write-Warning "$KeyFile is readable by a broad group. Restrict it to your account."
         }
         $env:WINREMOTE_AUTH_KEY = (Get-Content -LiteralPath $KeyFile -Raw).Trim()
     }
-    if (-not $env:WINREMOTE_AUTH_KEY) { throw 'Set WINREMOTE_AUTH_KEY or pass -KeyFile.' }
+    if (-not $env:WINREMOTE_AUTH_KEY) {
+        throw 'No API key. Set WINREMOTE_AUTH_KEY, pass -KeyFile, or create %USERPROFILE%\.winremote\key.txt as in README.md, Usage step 1.'
+    }
 
     if ($ResultDir) {
         $env:WINREMOTE_EXT_RESULT_DIR = (Resolve-Path -LiteralPath $ResultDir).ProviderPath

@@ -13,6 +13,7 @@ is not affiliated with or endorsed by the winremote-mcp authors.
 
 ## Contents
 
+- [Quickstart (same machine, loopback)](#quickstart-same-machine-loopback)
 - [Why it exists](#why-it-exists)
 - [Tools](#tools)
 - [What it changes compared with upstream](#what-it-changes-compared-with-upstream)
@@ -26,6 +27,54 @@ is not affiliated with or endorsed by the winremote-mcp authors.
 - [Upstream contributions](#upstream-contributions)
 - [Related projects](#related-projects)
 - [Credits and license](#credits-and-license)
+
+## Quickstart (same machine, loopback)
+
+The shortest path to a first tool call, with the server and the client on
+one Windows machine. [Install](#install) and [Usage](#usage) explain each
+step; read [Security and trust model](#security-and-trust-model) before you
+expose the server beyond this machine. Run this in PowerShell 7, as the
+account whose desktop the tools should see, inside that account's logon
+session (console or RDP):
+
+```powershell
+git clone https://github.com/y637F9QQ2x/winremote-session-ext
+cd winremote-session-ext
+py -3 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install . -c constraints.txt
+.\.venv\Scripts\winremote-session-ext.exe health
+
+# A key file that only you can read (Usage step 1).
+$dir = Join-Path $env:USERPROFILE '.winremote'
+New-Item -ItemType Directory -Force $dir | Out-Null
+$me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+icacls $dir /inheritance:r /grant:r "*${me}:(OI)(CI)F" | Out-Null
+.\.venv\Scripts\python.exe -c "import secrets; print(secrets.token_urlsafe(32), end='')" |
+    Set-Content -NoNewline (Join-Path $dir 'key.txt')
+
+# The server on 127.0.0.1:8090, hidden, in this session (Usage step 2).
+.\scripts\Start-SessionServer.ps1 -Background
+
+# Wait until the background server is listening before the first call.
+while (-not (Get-NetTCPConnection -State Listen -LocalPort 8090 -ErrorAction SilentlyContinue)) {
+    Start-Sleep -Milliseconds 200
+}
+
+# One tool call without an MCP client (Usage step 4).
+.\scripts\Invoke-WinRemoteTool.ps1 -KeyFile "$dir\key.txt" -Tool WhoAmI
+```
+
+`health` prints `{"status": "ok", "version": "0.4.23"}`: upstream 0.4.24
+reports its version as 0.4.23. `Start-SessionServer.ps1` finds the `.venv`
+and the key file on its own; it prints the process id, and
+`Stop-Process -Id <pid>` stops the server. `WhoAmI` should report
+`"interactive":true`.
+
+Then connect an MCP client on the same machine, with no SSH tunnel: over
+stdio, which needs neither the server above nor a key nor Node.js
+([Usage step 3a](#3a-same-machine-stdio)), or through the server above with
+the mcp-remote bridge ([Usage step 3](#3-connect-a-client)). The tunnel is
+only for a client on another machine.
 
 ## Why it exists
 
@@ -165,6 +214,14 @@ upstream option works, except the refused ones listed here.
   with, among them fastmcp 4.2.1, mcp 2.3.0 and starlette 1.10.0.
 - Windows PowerShell 5.1 or PowerShell 7 for `scripts/Start-SessionServer.ps1`;
   PowerShell 7 for `scripts/Invoke-WinRemoteTool.ps1`.
+- Client side, for the mcp-remote bridge in Usage step 3: Node.js (it
+  provides `npx`) on the machine that runs the MCP client. The stdio client
+  of step 3a does not need it.
+- For a client on another machine: an OpenSSH client there, and OpenSSH
+  Server on the Windows host. An administrator installs the server once, for
+  example with `Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0`
+  and then `Start-Service sshd`. Neither is needed when the client runs on
+  the same machine.
 
 ## Install
 
@@ -174,9 +231,16 @@ On the Windows machine, as the account that will run the server:
 git clone https://github.com/y637F9QQ2x/winremote-session-ext
 cd winremote-session-ext
 py -3 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt -c constraints.txt
 .\.venv\Scripts\python.exe -m pip install . -c constraints.txt
+.\.venv\Scripts\winremote-session-ext.exe health
 ```
+
+`pyproject.toml` pins winremote-mcp 0.4.24, so the one pip command installs
+upstream too; `constraints.txt` holds every other package at the version the
+tests ran with. `health` checks the install and prints
+`{"status": "ok", "version": "0.4.23"}` (upstream 0.4.24 reports its version
+as 0.4.23; the extension checks the installed release and its file hashes
+instead).
 
 `py` is the Python launcher that the python.org installer can add. Without
 it, run `python -m venv .venv` with the python.exe you want to use.
@@ -213,6 +277,17 @@ Log on as the account (console or RDP), then in that session:
 ```powershell
 $results = Join-Path $env:USERPROFILE 'winremote-results'
 New-Item -ItemType Directory -Force $results | Out-Null
+.\scripts\Start-SessionServer.ps1 -ResultDir $results
+```
+
+Without `-Python`, the script uses `.venv\Scripts\python.exe` in the
+repository folder (from [Install](#install)) and stops with an error when it
+is missing. Without `-KeyFile` and without `WINREMOTE_AUTH_KEY`, it reads the
+key file of step 1, `%USERPROFILE%\.winremote\key.txt`. The key stays
+required: with none of the three, the script refuses to start. The explicit
+form of the command above:
+
+```powershell
 .\scripts\Start-SessionServer.ps1 -Python .\.venv\Scripts\python.exe `
     -KeyFile "$env:USERPROFILE\.winremote\key.txt" -ResultDir $results
 ```
@@ -221,11 +296,11 @@ New-Item -ItemType Directory -Force $results | Out-Null
 the profile's permissions, which by default allow only the account, SYSTEM
 and Administrators.
 
-The script refuses to run in session 0, warns if the key file is readable by
-Everyone, Authenticated Users or BUILTIN\Users, and passes the key to the
-server through its environment only. Afterwards it restores the calling
-session's variables (with `-Background`, right after the start).
-`-Background` starts the server hidden, with logs in
+The script refuses to run in session 0, warns if the key file (the default
+one too) is readable by Everyone, Authenticated Users or BUILTIN\Users, and
+passes the key to the server through its environment only. Afterwards it
+restores the calling session's variables (with `-Background`, right after
+the start). `-Background` starts the server hidden, with logs in
 `%LOCALAPPDATA%\winremote-session-ext`. Without the script:
 
 ```powershell
@@ -251,18 +326,70 @@ Windows PowerShell's default execution policy on client editions
 
 ### 3. Connect a client
 
-From the client machine, open the tunnel:
+The MCP clients meant here start local MCP servers over stdio (for example
+Claude Desktop's local server configuration, or Claude Code). There are two
+ways to connect one:
+
+- through the HTTP server of step 2, with the
+  [mcp-remote](https://www.npmjs.com/package/mcp-remote) bridge and the key
+  (this step). This works for a client on the same machine and, through an
+  SSH tunnel, for a client on another machine;
+- for a client on the same machine only, over stdio: no server from step 2,
+  no key, no Node.js and no tunnel ([step 3a](#3a-same-machine-stdio)).
+
+A client on another machine reaches the server through an SSH tunnel. Open
+it from the client machine, and keep the `ssh -N` window open while the
+client runs. Skip the tunnel when the MCP client runs on the same Windows
+machine as the server.
 
 ```bash
 ssh -N -L 8090:127.0.0.1:8090 <user>@<windows-host>
 ```
 
-For an MCP client that runs local MCP servers over stdio (for example Claude
-Desktop's local server configuration), use the
-[mcp-remote](https://www.npmjs.com/package/mcp-remote) bridge with a header
-file, so the key is neither in the client's JSON configuration nor on a
-command line. The header file holds one line, `Authorization: Bearer <key>`,
-and should be readable only by you. See
+mcp-remote reads the key from a header file, so the key is neither in the
+client's JSON configuration nor on a command line. The header file holds one
+line, `Authorization: Bearer <key>`, and should be readable only by you. On
+the Windows machine, create it from the key file of step 1, in the same
+folder, so it gets that folder's owner-only permissions:
+
+```powershell
+$dir = Join-Path $env:USERPROFILE '.winremote'
+$key = (Get-Content -Raw (Join-Path $dir 'key.txt')).Trim()
+[IO.File]::WriteAllText((Join-Path $dir 'headers.txt'), "Authorization: Bearer $key`n",
+    [Text.UTF8Encoding]::new($false))
+Remove-Variable key
+```
+
+This writes one line in UTF-8 without a byte order mark, ending in LF, in
+Windows PowerShell 5.1 and in PowerShell 7 alike. Do not create the file
+with `>` or `Out-File`: Windows PowerShell 5.1 then writes UTF-16 with a byte
+order mark, and both versions end the line with CR LF. With mcp-remote
+0.16.6, a UTF-16 header file gives `Loaded 0 header(s)` in its log; it then
+sends no key, and the client gets no answer. If you see that line, create
+the file again with the commands above.
+
+For a client on another machine, create the header file there, in a folder
+that only you can read, and copy the key over the SSH login of the tunnel.
+On Windows, create the folder with the first four commands of step 1, then
+run the commands above with this `$key` line:
+
+```powershell
+$key = (ssh <user>@<windows-host> 'type .winremote\key.txt' | Out-String).Trim()
+```
+
+On macOS or Linux:
+
+```bash
+umask 077; mkdir -p ~/.winremote
+k=$(ssh <user>@<windows-host> 'type .winremote\key.txt' | tr -d '\r\n')
+printf 'Authorization: Bearer %s\n' "$k" > ~/.winremote/headers.txt; unset k
+```
+
+`type` works whether the default shell of OpenSSH Server on the Windows host
+is cmd or PowerShell. The path is relative to the profile folder, where an
+SSH login starts.
+
+Then add the bridge to the client. See
 [`examples/claude_desktop_config.example.json`](examples/claude_desktop_config.example.json):
 
 ```json
@@ -277,11 +404,85 @@ and should be readable only by you. See
 }
 ```
 
+Claude Desktop opens its configuration file from Settings > Developer > Edit
+Config; on Windows it is usually `%APPDATA%\Claude\claude_desktop_config.json`.
+Add the `winremote-session-ext` entry inside the existing `"mcpServers"`
+object rather than replacing the file, then restart Claude Desktop. To print
+the entry with the real path of your header file, already escaped for JSON,
+run this in PowerShell on a Windows client:
+
+```powershell
+@{ mcpServers = @{ 'winremote-session-ext' = [ordered]@{
+    command = 'cmd'
+    args = @('/c', 'npx', '-y', 'mcp-remote@0.16.6', 'http://127.0.0.1:8090/mcp',
+        '--header-file', (Join-Path $env:USERPROFILE '.winremote\headers.txt')) } } } |
+    ConvertTo-Json -Depth 5
+```
+
 `cmd /c` is there because `npx` on Windows is a batch file (`npx.cmd`), which
 Node does not start without a shell; on macOS or Linux use `"command": "npx"`
 and drop `"/c"`. `--header-file` is documented in the mcp-remote README at
 version 0.16.6; pin a version you have reviewed. This client setup is not
 exercised by the tests in this repository.
+
+### 3a. Same machine (stdio)
+
+When the MCP client runs on the Windows machine itself, in the logon session
+whose desktop the tools should see, the client can start the server itself
+over stdio. The server then opens no network listener, so no other process
+or user can connect to it, and the HTTP rules (the key, the Host and Origin
+checks) have no endpoint to protect. No key, no server from step 2, no
+Node.js and no tunnel are needed. This is an option for that one case, not a
+replacement for the HTTP path: over HTTP the key stays required, also on
+loopback.
+
+Claude Code, run from the repository folder in PowerShell:
+
+```powershell
+claude mcp add --scope user winremote-session-ext `
+    -e "WINREMOTE_EXT_RESULT_DIR=$env:USERPROFILE\winremote-results" -- `
+    "$PWD\.venv\Scripts\winremote-session-ext.exe" `
+    --tools 'WhoAmI,SessionList,WaitForWindow,ReadResultFile,Snapshot' --transport stdio
+```
+
+Claude Desktop: see
+[`examples/claude_desktop_config.stdio.example.json`](examples/claude_desktop_config.stdio.example.json),
+or print the entry with the real paths, run from the repository folder:
+
+```powershell
+@{ mcpServers = @{ 'winremote-session-ext' = [ordered]@{
+    command = (Resolve-Path .\.venv\Scripts\winremote-session-ext.exe).Path
+    args = @('--transport', 'stdio', '--tools', 'WhoAmI,SessionList,WaitForWindow,ReadResultFile,Snapshot')
+    env = @{ WINREMOTE_EXT_RESULT_DIR = Join-Path $env:USERPROFILE 'winremote-results' } } } } |
+    ConvertTo-Json -Depth 5
+```
+
+Merge it into `"mcpServers"` as in step 3. The HTTP entry of step 3 has the
+same name: use one of the two, or rename the other.
+
+- `--transport stdio` is required. Upstream's default transport is
+  streamable HTTP, and without the option the server refuses to start with a
+  message about the missing API key.
+- The server runs as the client's account, at the client's integrity level,
+  in the client's logon session. Start the client as you would start the
+  server in step 2: as the account whose desktop you need, not elevated, and
+  not as a service or a scheduled task. `WhoAmI` should report
+  `"interactive":true`.
+- The model gets every enabled tool as that account, as a key holder does
+  over HTTP (see the [trust model](#security-and-trust-model)). `--tools`,
+  `--exclude-tools` and the tiers apply as over HTTP; the set above holds
+  read-only tools only.
+- `WINREMOTE_EXT_RESULT_DIR` must be an existing folder. On this stdio path
+  step 2 is skipped, so create it yourself:
+  `New-Item -ItemType Directory -Force "$env:USERPROFILE\winremote-results"`.
+  Without it, `ReadResultFile` returns an error; the other tools work regardless.
+- `--scope user` enables this server for every Claude Code project of your
+  account, including untrusted repositories. Use `--scope local` or
+  `--scope project` to limit it, and drop `Snapshot` from `--tools` if you do
+  not want desktop screenshots available to those projects.
+- The client starts and stops the server, so `Start-SessionServer.ps1` is
+  not needed. `WINREMOTE_AUTH_KEY` is not used; if it is set, the extension
+  removes it from the server's environment.
 
 ### 4. Call one tool from a script
 
@@ -342,8 +543,7 @@ given here.
 A small set for a UI check, using upstream's `--tools` option:
 
 ```powershell
-.\scripts\Start-SessionServer.ps1 -Python .\.venv\Scripts\python.exe `
-    -KeyFile "$env:USERPROFILE\.winremote\key.txt" -ServerArgs '--tools',
+.\scripts\Start-SessionServer.ps1 -ServerArgs '--tools',
     'WhoAmI,SessionList,WaitForWindow,ReadResultFile,ReconnectSession,Snapshot,Click,Type,Shortcut,FocusWindow'
 ```
 
@@ -506,7 +706,8 @@ What the tests do:
   temporary file it creates);
 - `tests/ps/check_script_runs.ps1`, which runs the scripts' main bodies:
   `Start-SessionServer.ps1` with a stub Python package in place of the
-  server (in session 0 it checks that the script refuses instead), and
+  server, including its `-Python` and `-KeyFile` defaults (in session 0 it
+  checks that the script refuses instead), and
   `Invoke-WinRemoteTool.ps1` (PowerShell 7) with `Invoke-WebRequest`
   replaced by a function that answers like a server.
 
@@ -522,9 +723,9 @@ virtual environment with only pytest installed: 104 passed and 3 skipped
 configuration in `pyproject.toml`, and PSScriptAnalyzer 1.25.0 reports no
 findings for `scripts/` and `tests/ps/`.
 
-The two pip commands under [Install](#install), with pytest and ruff added
-as in the workflow, also ran in a new virtual environment, with pip taking
-every package from PyPI. The installed `winremote-session-ext` command then
+The pip command under [Install](#install), with pytest and ruff added as in
+the workflow, also ran in a new virtual environment, with pip taking every
+package from PyPI. The installed `winremote-session-ext` command then
 printed its help, refused `--auth-key`, `--reload` and `install` with exit
 code 2, and ran `health`.
 
@@ -542,6 +743,9 @@ requests to winremote-mcp, so this extension can shrink over time.
 
 Other repositories by the same author:
 
+- [windows-research-suite](https://github.com/y637F9QQ2x/windows-research-suite):
+  this extension and its sibling tools in one clone (git submodules), with a
+  guide to which tool fits which task.
 - [binja-agent-mcp](https://github.com/y637F9QQ2x/binja-agent-mcp): an MCP
   server for Binary Ninja, built for LLM agents.
 - [windbg-hyperv-mcp](https://github.com/y637F9QQ2x/windbg-hyperv-mcp): an MCP
@@ -552,6 +756,9 @@ Other repositories by the same author:
 - [win-agent-probes](https://github.com/y637F9QQ2x/win-agent-probes):
   PowerShell probes for Windows security research; each prints one JSON
   document.
+- [agent-root-lock](https://github.com/y637F9QQ2x/agent-root-lock): a
+  PowerShell script that adds one NTFS deny entry to a repository root, so
+  that an AI coding agent cannot create files or folders directly in it.
 
 The author's blog: [y637f9qq2x.com](https://y637f9qq2x.com).
 
@@ -570,6 +777,6 @@ Third-party projects:
 - [fastmcp](https://github.com/PrefectHQ/fastmcp) (Apache-2.0), used by upstream
   and by the tests.
 - [mcp-remote](https://www.npmjs.com/package/mcp-remote) (MIT), used only in
-  the client example.
+  the HTTP client example.
 
 License: MIT, Copyright (c) 2026 Kazuma Matsumoto. See [LICENSE](LICENSE).

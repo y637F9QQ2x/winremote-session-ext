@@ -53,6 +53,9 @@ def test_auth_key_rules():
     assert policy.check_auth_key("k" * 39 + " ")
     assert policy.check_auth_key("k" * 39 + chr(0xE9))
     assert policy.check_auth_key(KEY) is None
+    # A missing or short key says how to create one.
+    for weak in (None, "", "short"):
+        assert policy.check_auth_key(weak).endswith(policy.KEY_HINT), weak
 
 
 def test_auth_key_with_a_final_line_break_is_refused():
@@ -116,6 +119,9 @@ def test_loopback_with_env_key_is_accepted():
 def test_loopback_without_key_is_refused():
     decision = evaluate_http(facts(api_key=None), {})
     assert decision.errors
+    assert decision.errors[0].endswith(policy.KEY_HINT)
+    assert "Start-SessionServer.ps1 -KeyFile" in policy.KEY_HINT
+    assert "--transport stdio" in policy.KEY_HINT
 
 
 def test_key_that_differs_from_the_env_key_is_refused():

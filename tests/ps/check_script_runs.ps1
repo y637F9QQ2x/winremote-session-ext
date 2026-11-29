@@ -5,7 +5,9 @@
      winremote_session_ext package first on PYTHONPATH. The stub records its
      arguments and environment and exits; no server starts. '--reload' is passed
      as well, so if the real launcher ran instead of the stub it would refuse
-     at once (exit 2) and the checks below would fail.
+     at once (exit 2) and the checks below would fail. The defaults are checked
+     too: -Python with a copy of the script next to a test .venv, and -KeyFile
+     with USERPROFILE pointed at a test folder.
   2. Invoke-WinRemoteTool.ps1 (PowerShell 7 only) runs with Invoke-WebRequest
      replaced by a function that answers like an MCP server, so no request
      leaves the process.
@@ -39,7 +41,8 @@ import json, os, sys
 report = os.environ["STUB_REPORT"]
 with open(report + ".tmp", "w", encoding="utf-8") as f:
     json.dump({"argv": sys.argv[1:], "key": os.environ.get("WINREMOTE_AUTH_KEY"),
-               "result_dir": os.environ.get("WINREMOTE_EXT_RESULT_DIR")}, f)
+               "result_dir": os.environ.get("WINREMOTE_EXT_RESULT_DIR"),
+               "exe": sys.executable}, f)
 os.replace(report + ".tmp", report)
 sys.exit(int(os.environ.get("STUB_EXIT", "0")))
 '@
@@ -56,6 +59,18 @@ sys.exit(int(os.environ.get("STUB_EXIT", "0")))
     $env:STUB_EXIT = '7'
     Remove-Item Env:WINREMOTE_AUTH_KEY -ErrorAction SilentlyContinue
     $env:WINREMOTE_EXT_RESULT_DIR = 'previous-dir'
+
+    # Without -Python the script uses <repository>\.venv\Scripts\python.exe. A copy
+    # of the script in a test layout is used, so the real repository needs no .venv.
+    $layout = Join-Path $work 'layout'
+    New-Item -ItemType Directory -Force -Path (Join-Path $layout 'scripts') | Out-Null
+    Copy-Item -LiteralPath $start -Destination (Join-Path $layout 'scripts')
+    $startCopy = Join-Path $layout 'scripts\Start-SessionServer.ps1'
+    $refused = $false
+    try { & $startCopy -KeyFile $keyFile -ServerArgs '--reload' *> $null }
+    catch { $refused = "$_" -like 'python.exe not found:*README.md, Install*' }
+    Check $refused 'without -Python and without a .venv the script refuses and names the install step'
+    Check (-not (Test-Path -LiteralPath $env:STUB_REPORT)) 'no server process starts without python.exe'
 
     if ((Get-Process -Id $PID).SessionId -eq 0) {
         # Session 0, for example a CI runner that runs as a service: the script must refuse.
@@ -110,6 +125,54 @@ sys.exit(int(os.environ.get("STUB_EXIT", "0")))
         }
         Check (Test-Path -LiteralPath (Join-Path $logs 'server.err.log')) '-Background writes server.err.log'
         Check ($null -eq $env:WINREMOTE_AUTH_KEY) '-Background leaves no key in the calling session'
+
+        # -Python default: the copy of the script finds python.exe in the test .venv.
+        & $python -m venv --without-pip (Join-Path $layout '.venv')
+        Check ($LASTEXITCODE -eq 0) 'a test .venv is created'
+        if (Test-Path -LiteralPath $env:STUB_REPORT) { Remove-Item -LiteralPath $env:STUB_REPORT }
+        & $startCopy -KeyFile $keyFile -ServerArgs '--reload' *> $null
+        Check ($LASTEXITCODE -eq 0) "without -Python the script runs (got $LASTEXITCODE)"
+        if (Test-Path -LiteralPath $env:STUB_REPORT) {
+            $report = Get-Content -LiteralPath $env:STUB_REPORT -Raw | ConvertFrom-Json
+            Check ($report.exe -like '*\layout\.venv\Scripts\python.exe') "without -Python the .venv python runs: $($report.exe)"
+            Check ($report.key -ceq $key) 'without -Python the key still reaches the server'
+        }
+        else { Check $false 'without -Python the server process started' }
+
+        # -KeyFile default: %USERPROFILE%\.winremote\key.txt, only when neither
+        # -KeyFile nor WINREMOTE_AUTH_KEY is given. USERPROFILE points to a test folder.
+        $savedProfile = $env:USERPROFILE
+        try {
+            $env:USERPROFILE = Join-Path $work 'profile'
+            $defaultKeyFile = Join-Path $env:USERPROFILE '.winremote\key.txt'
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $defaultKeyFile) | Out-Null
+            $defaultKey = 'D' + [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')
+            Set-Content -LiteralPath $defaultKeyFile -Value $defaultKey -Encoding ascii
+            Remove-Item -LiteralPath $env:STUB_REPORT -ErrorAction SilentlyContinue
+            & $start -Python $python -ServerArgs '--reload' *> $null
+            $report = Get-Content -LiteralPath $env:STUB_REPORT -Raw | ConvertFrom-Json
+            Check ($report.key -ceq $defaultKey) 'without -KeyFile the default key file is read, trimmed'
+            Check ($null -eq $env:WINREMOTE_AUTH_KEY) 'the default key file leaves no key in the calling session'
+
+            $env:WINREMOTE_AUTH_KEY = 'previous-key'
+            Remove-Item -LiteralPath $env:STUB_REPORT
+            & $start -Python $python -ServerArgs '--reload' *> $null
+            $report = Get-Content -LiteralPath $env:STUB_REPORT -Raw | ConvertFrom-Json
+            Check ($report.key -ceq 'previous-key') 'WINREMOTE_AUTH_KEY wins over the default key file'
+            Check ($env:WINREMOTE_AUTH_KEY -ceq 'previous-key') 'WINREMOTE_AUTH_KEY is kept in the calling session'
+            Remove-Item Env:WINREMOTE_AUTH_KEY
+
+            # No -KeyFile, no variable and no default file: the key is still required.
+            Remove-Item -LiteralPath $defaultKeyFile
+            Remove-Item -LiteralPath $env:STUB_REPORT
+            $refused = $false
+            try { & $start -Python $python -ServerArgs '--reload' *> $null }
+            catch { $refused = "$_" -like 'No API key*' }
+            Check $refused 'without any key the script refuses to start'
+            Check (-not (Test-Path -LiteralPath $env:STUB_REPORT)) 'no server process starts without a key'
+            Check ($null -eq $env:WINREMOTE_AUTH_KEY) 'a refused start leaves no key in the calling session'
+        }
+        finally { $env:USERPROFILE = $savedProfile }
     }
     Remove-Item Env:PYTHONPATH, Env:STUB_REPORT, Env:STUB_EXIT, Env:WINREMOTE_EXT_RESULT_DIR
 

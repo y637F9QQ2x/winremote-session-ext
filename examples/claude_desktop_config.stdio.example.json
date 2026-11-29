@@ -1,0 +1,16 @@
+{
+  "mcpServers": {
+    "winremote-session-ext": {
+      "command": "C:\\path\\to\\winremote-session-ext\\.venv\\Scripts\\winremote-session-ext.exe",
+      "args": [
+        "--transport",
+        "stdio",
+        "--tools",
+        "WhoAmI,SessionList,WaitForWindow,ReadResultFile,Snapshot"
+      ],
+      "env": {
+        "WINREMOTE_EXT_RESULT_DIR": "C:\\Users\\<you>\\winremote-results"
+      }
+    }
+  }
+}
