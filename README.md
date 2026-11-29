@@ -157,7 +157,9 @@ upstream option works, except the refused ones listed here.
   26300.9818).
 - Python 3.11 or later: fastmcp 4.2.1 and starlette 1.10.0, the versions the
   tests ran with, require it. The install with `constraints.txt` needs 3.11.5
-  or later, because soupsieve 4.1.1 does. The tests ran on Python 3.14.6 only.
+  or later, because soupsieve 4.1.1 does. On that machine the tests ran on
+  Python 3.13.17 and 3.14.6; the GitHub Actions workflow also ran them on
+  3.11.9, 3.12.10 and 3.14.10 (see [Tests](#tests)).
 - winremote-mcp 0.4.24 exactly; the extension refuses any other release.
   `constraints.txt` lists the version of every other package the tests ran
   with, among them fastmcp 4.2.1, mcp 2.3.0 and starlette 1.10.0.
@@ -447,7 +449,9 @@ Vulnerability reports: see [SECURITY.md](SECURITY.md).
 ## Limitations
 
 - Windows only, checked on one Windows 11 machine. Windows 10 and Windows
-  Server were not tested. Python versions other than 3.14.6 were not tested.
+  Server were not tested. On that machine the tests ran on Python 3.13.17 and
+  3.14.6; other Python versions were tested only by the GitHub Actions
+  workflow (see [Tests](#tests)).
 - No test starts the HTTP server or sends a request over a network. The
   middleware stack that upstream's real command line builds is tested in
   memory through httpx2's ASGI transport, and the tools are called through
@@ -509,20 +513,25 @@ What the tests do:
 `tests/conftest.py` stops the run when the package was imported from
 anywhere other than `src/`, so the tests always check this tree.
 
-Result on the machine above, with Python 3.14.6 and the versions in
-`constraints.txt`: 130 passed, with pytest started from PowerShell 7.7.0 and
-from Windows PowerShell 5.1. In a virtual environment with only pytest
-installed: 104 passed and 3 skipped (they need packages that come with
-winremote-mcp). ruff 0.17.5 (`ruff check`, `ruff format --check`) reports no
-findings with the configuration in `pyproject.toml`, and PSScriptAnalyzer
-1.25.0 reports no findings for `scripts/` and `tests/ps/`.
+Result on the machine above, with the versions in `constraints.txt`: 130
+passed on Python 3.14.6 and on Python 3.13.17, with pytest started from
+PowerShell 7.7.0 and from Windows PowerShell 5.1. With Python 3.14.6, in a
+virtual environment with only pytest installed: 104 passed and 3 skipped
+(they need packages that come with winremote-mcp). ruff 0.17.5
+(`ruff check`, `ruff format --check`) reports no findings with the
+configuration in `pyproject.toml`, and PSScriptAnalyzer 1.25.0 reports no
+findings for `scripts/` and `tests/ps/`.
 
 The two pip commands under [Install](#install), with pytest and ruff added
 as in the workflow, also ran in a new virtual environment, with pip taking
 every package from PyPI. The installed `winremote-session-ext` command then
 printed its help, refused `--auth-key`, `--reload` and `install` with exit
-code 2, and ran `health`. The GitHub Actions workflow in
-`.github/workflows/ci.yml` has not run yet.
+code 2, and ran `health`.
+
+The GitHub Actions workflow in `.github/workflows/ci.yml` first ran on
+2026-11-18, on the initial commit. On Python 3.11.9, 3.12.10 and 3.14.10,
+`ruff check` and `ruff format --check` reported no findings and pytest
+reported 130 passed. Python 3.13 was added to the matrix after that run.
 
 ## Upstream contributions
 
