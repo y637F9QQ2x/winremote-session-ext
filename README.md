@@ -759,6 +759,9 @@ Other repositories by the same author:
 - [agent-root-lock](https://github.com/y637F9QQ2x/agent-root-lock): a
   PowerShell script that adds one NTFS deny entry to a repository root, so
   that an AI coding agent cannot create files or folders directly in it.
+- [ntscope-mcp](https://github.com/y637F9QQ2x/ntscope-mcp): a read-only MCP
+  server that reports the live NT state of a Windows VM (processes, tokens,
+  handles, objects, pipes, ALPC, services, AccessCheck) to LLM agents.
 
 The author's blog: [y637f9qq2x.com](https://y637f9qq2x.com).
 
