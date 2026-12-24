@@ -134,17 +134,17 @@ filtered (non-elevated) UAC token and `enabled` when elevated.
 The extension starts upstream's own command line after the steps below. Every
 upstream option works, except the refused ones listed here.
 
-1. **An API key is required for HTTP, also on loopback.** Every process on
+1. An API key is required for HTTP, also on loopback. Every process on
    the machine, including processes of other users, can connect to a
    loopback port. The server does not start on any HTTP bind without a key.
-2. **The key comes only from the `WINREMOTE_AUTH_KEY` environment variable.**
+2. The key comes only from the `WINREMOTE_AUTH_KEY` environment variable.
    `--auth-key` is refused. Task Manager shows process command lines, and
    process-creation logging records them (Windows event 4688 when
    command-line auditing is on, Sysmon event 1). None of these shows
    environment variables. A `winremote.toml` that sets `server.auth_key` is
    refused too, whether or not the variable is set. The key must be at least
    32 printable ASCII characters, with no spaces or line breaks.
-3. **Host and Origin validation.** A request whose Host header is a name not
+3. Host and Origin validation. A request whose Host header is a name not
    in the allowlist gets 421. A request that carries an Origin header not in
    the allowlist gets 403. WebSocket requests get the same checks. IP
    literals are accepted as Host, because DNS rebinding needs a host name.
@@ -152,24 +152,24 @@ upstream option works, except the refused ones listed here.
    `scripts/Invoke-WinRemoteTool.ps1`, send no Origin header (read from their
    source). The guard is a plain ASGI middleware in this repository
    (`guard.py`), so it does not depend on the fastmcp version or settings.
-4. **Constant-time key comparison.** Upstream compares the bearer header with
+4. Constant-time key comparison. Upstream compares the bearer header with
    `==`. The extension replaces `AuthKeyMiddleware.dispatch` with a version
    that differs in two ways: it compares with `hmac.compare_digest` on bytes,
    and an empty configured key never matches. The practical timing risk of
    `==` is low; the change is small. Upstream adds the middleware only when a
    key is set, so the second difference has no effect there.
-5. **A non-loopback bind needs `--ip-allowlist` and TLS.** Without
+5. A non-loopback bind needs `--ip-allowlist` and TLS. Without
    `--ssl-certfile` and `--ssl-keyfile` the server refuses to start, unless
    `WINREMOTE_EXT_ALLOW_PLAIN_HTTP=1` is set for an isolated host-only network
    (it then prints a warning).
-6. **Refused options:** `--allow-insecure-remote`, `--reload` (the reloaded
+6. Refused options: `--allow-insecure-remote`, `--reload` (the reloaded
    worker would run without the extension), `--oauth-client-id` and
    `--oauth-client-secret` (upstream's OAuth mode was not reviewed for this
    extension), and the `install` and `uninstall` subcommands (they manage a
    scheduled task that starts upstream without the extension). `--help` does
    not list them.
-7. **Console attach uses the WTS API, touches only the server's own session,
-   and does not run from read-only tools.** Upstream's `ReconnectSession`
+7. Console attach uses the WTS API, touches only the server's own session,
+   and does not run from read-only tools. Upstream's `ReconnectSession`
    tool, and the retry in `Snapshot` and `AnnotatedSnapshot` after a failed
    screen grab, call an internal function, `_ensure_session_connected`. It
    parses `query session` output and treats a non-zero exit code as failure.
@@ -186,14 +186,14 @@ upstream option works, except the refused ones listed here.
    upstream retries the failed grab once; with the extension the two tools
    return the first grab's error instead, also unless
    `WINREMOTE_EXT_AUTO_ATTACH=1` is set.
-8. **No `.env` files.** Upstream calls python-dotenv's `load_dotenv()` when it
+8. No `.env` files. Upstream calls python-dotenv's `load_dotenv()` when it
    is imported, and python-dotenv then looks for a `.env` file in the folder
    of the upstream package and in every folder above it. Before the launcher
    imports upstream, it replaces that function with one that does nothing,
    so the key and the `WINREMOTE_EXT_*` settings come only from the real
    environment. fastmcp still reads its own settings (variables that start
    with `FASTMCP_`) from a `.env` file in the working directory.
-9. **Fail closed.** The server does not start unless the installed
+9. Fail closed. The server does not start unless the installed
    winremote-mcp is exactly 0.4.24, its `__main__.py`, `auth.py` and
    `config.py` match the SHA-256 values of the 0.4.24 wheel, and every
    upstream internal the extension uses is present. Another release, a
@@ -238,9 +238,9 @@ py -3 -m venv .venv
 `pyproject.toml` pins winremote-mcp 0.4.24, so the one pip command installs
 upstream too; `constraints.txt` holds every other package at the version the
 tests ran with. `health` checks the install and prints
-`{"status": "ok", "version": "0.4.23"}` (upstream 0.4.24 reports its version
-as 0.4.23; the extension checks the installed release and its file hashes
-instead).
+`{"status": "ok", "version": "0.4.23"}`. The version string reads 0.4.23,
+not 0.4.24 (see [Quickstart](#quickstart-same-machine-loopback)); the
+extension checks the installed release by its file hashes instead.
 
 `py` is the Python launcher that the python.org installer can add. Without
 it, run `python -m venv .venv` with the python.exe you want to use.
@@ -429,12 +429,10 @@ exercised by the tests in this repository.
 
 When the MCP client runs on the Windows machine itself, in the logon session
 whose desktop the tools should see, the client can start the server itself
-over stdio. The server then opens no network listener, so no other process
-or user can connect to it, and the HTTP rules (the key, the Host and Origin
-checks) have no endpoint to protect. No key, no server from step 2, no
-Node.js and no tunnel are needed. This is an option for that one case, not a
-replacement for the HTTP path: over HTTP the key stays required, also on
-loopback.
+over stdio. The client starts the server directly, so it runs without an
+HTTP listener, an API key, Node.js or an SSH tunnel; only the client process
+can reach it. This path is for a same-machine client only: over HTTP the key
+stays required, also on loopback.
 
 Claude Code, run from the repository folder in PowerShell:
 
@@ -566,23 +564,33 @@ still removed from the server's environment.
 
 ## Security and trust model
 
-**What the server is.** It is remote control of a Windows desktop. Whoever
+### What the server is
+
+The server is remote control of a Windows desktop. Whoever
 holds the API key can use every enabled tool as the server's Windows account.
 With the default tiers 1 and 2, that already means running any command as
 that account: the key holder can type into any window, including the Run
 dialog or a terminal. Tier 3 (`Shell`, `App`, ...) makes it direct. Treat the
 key like that account's password.
 
-**Trusted:** the key holder, processes that run as the same Windows account,
+### Trusted
+
+The key holder, processes that run as the same Windows account,
 and the administrators of the machine. The last two can read the key file
 and the server's memory. Once the launch checks pass, the extension removes
 `WINREMOTE_AUTH_KEY` from the server's environment, so programs started
-through `Shell` or `App` do not inherit it. **Not trusted:** other local
+through `Shell` or `App` do not inherit it.
+
+### Not trusted
+
+Other local
 users (they can reach a loopback port, but need the key), web pages in a
 local browser (blocked by the key and by the Host/Origin check), and anything
 on the network beyond the transport chosen below.
 
-**Transport, in order of preference:**
+### Transport
+
+From most to least preferred:
 
 1. **Loopback plus an SSH tunnel.** The server listens on `127.0.0.1`; the
    client connects through `ssh -N -L 8090:127.0.0.1:8090 <user>@<windows-host>`
@@ -598,14 +606,18 @@ on the network beyond the transport chosen below.
    capture) can copy the key and replay it. There is no replay protection.
    Use this only for disposable test machines.
 
-**Account and privileges.** Run the server as the account whose desktop you
+### Account and privileges
+
+Run the server as the account whose desktop you
 need, at that account's normal integrity level, in that account's logon
 session. The extension never elevates. It creates no services, scheduled
 tasks, firewall rules or logon settings. A service or a session-0 process has
 no interactive desktop and is the wrong place for this server; `WhoAmI`
 reports `interactive: false` there.
 
-**Network exposure on Windows.** A non-loopback bind also needs an inbound
+### Network exposure on Windows
+
+A non-loopback bind also needs an inbound
 firewall rule, which an administrator creates and scopes to the port and the
 client address, for example:
 
@@ -615,14 +627,18 @@ New-NetFirewallRule -DisplayName 'winremote-session-ext' -Direction Inbound `
     -Protocol TCP -LocalPort 8090 -RemoteAddress $client -Profile Private -Action Allow
 ```
 
-**Console attach.** `ReconnectSession` runs
+### Console attach
+
+`ReconnectSession` runs
 `tscon <own session id> /dest:console`, and so do `Snapshot` and
 `AnnotatedSnapshot` when `WINREMOTE_EXT_AUTO_ATTACH=1` is set. When it
 succeeds, the session's desktop is shown on the physical or VM console
 without a lock screen, and anyone with access to that console can use the
 session. The session that had the console before is disconnected.
 
-**ReadResultFile.** It reads only regular files inside
+### ReadResultFile
+
+`ReadResultFile` reads only regular files inside
 `WINREMOTE_EXT_RESULT_DIR`. A requested path that lies outside the directory
 as written is refused before anything opens it: an absolute path elsewhere, a
 UNC path such as `\\host\share\x`, a device path such as `\\.\pipe\x`, a path
@@ -638,7 +654,9 @@ that directory. It is not a boundary against the key holder, who can read
 other files in other ways, for example by typing commands through the tier 2
 tools. Do not point the variable at a directory that holds secrets.
 
-**Not covered:** a malicious local administrator; a compromised MCP client;
+### Not covered
+
+A malicious local administrator; a compromised MCP client;
 misuse of the tools by the key holder; upstream's `/health` endpoint, which
 stays unauthenticated, is exempt from `--ip-allowlist` (upstream's allowlist
 middleware skips that path) and returns the status and the upstream version

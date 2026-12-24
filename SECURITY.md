@@ -17,7 +17,7 @@ There are no tagged releases yet. Fixes go to the main branch only.
 
 README.md, section "Security and trust model", states the trust model: who
 the API key holder is, which transports are acceptable, and which risks stay
-with the operator. In short: anyone with the API key controls every enabled
+with the operator. Anyone with the API key controls every enabled
 tool as the server's Windows account, which with the default tool tiers
 includes running commands, and a local administrator of the machine can read
 that key.
